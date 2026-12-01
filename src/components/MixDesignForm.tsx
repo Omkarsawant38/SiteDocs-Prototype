@@ -1,6 +1,11 @@
 "use client";
 
-import { useState } from "react";
+import { useMemo, useState } from "react";
+import {
+  filterRecords,
+  formatRecordOptionLabel,
+  LOCAL_DB,
+} from "@/lib/localDb";
 import {
   addDaysToIsoDate,
   checkFineAggregateConformance,
@@ -37,6 +42,86 @@ const SECTIONS: { id: SectionId; label: string }[] = [
 export function MixDesignForm({ doc, onChange, errors }: MixDesignFormProps) {
   const [activeSection, setActiveSection] = useState<SectionId>("customer");
   const [showAdvanced, setShowAdvanced] = useState(false);
+  const [dbSearch, setDbSearch] = useState("");
+  const [selectedCustomerId, setSelectedCustomerId] = useState("");
+  const [selectedRecordId, setSelectedRecordId] = useState("");
+
+  const filteredCustomers = useMemo(() => {
+    const q = dbSearch.trim().toLowerCase();
+    if (!q) return LOCAL_DB.customers;
+    const matchingClientIds = new Set(
+      LOCAL_DB.records
+        .filter(
+          (r) =>
+            r.customerName.toLowerCase().includes(q) ||
+            r.siteName.toLowerCase().includes(q) ||
+            r.reportNo.toLowerCase().includes(q) ||
+            r.uidNo.toLowerCase().includes(q)
+        )
+        .map((r) => r.clientId)
+    );
+    return LOCAL_DB.customers.filter(
+      (c) => c.name.toLowerCase().includes(q) || matchingClientIds.has(c.id)
+    );
+  }, [dbSearch]);
+
+  const customerRecords = useMemo(() => {
+    if (!selectedCustomerId) return [];
+    return filterRecords(LOCAL_DB.records, selectedCustomerId, dbSearch).filter(
+      (r) => r.uidNo.trim().length > 0
+    );
+  }, [selectedCustomerId, dbSearch]);
+
+  const handleSelectCustomer = (customerId: string) => {
+    setSelectedCustomerId(customerId);
+    setSelectedRecordId("");
+    if (!customerId) return;
+    const customer = LOCAL_DB.customers.find((c) => c.id === customerId);
+    if (!customer) return;
+    onChange({
+      ...doc,
+      metadata: {
+        ...doc.metadata,
+        customerName: customer.name,
+        customerAddress: customer.address || doc.metadata.customerAddress,
+        siteName: customer.siteName || doc.metadata.siteName,
+      },
+    });
+  };
+
+  const handleSelectRecord = (recordId: string) => {
+    setSelectedRecordId(recordId);
+    if (!recordId) return;
+    const record = LOCAL_DB.records.find((r) => r.id === recordId);
+    if (!record) return;
+    if (record.clientId) {
+      setSelectedCustomerId(record.clientId);
+    }
+    const customer = LOCAL_DB.customers.find((c) => c.id === record.clientId);
+    const nextCasting = record.dateOfCasting || doc.metadata.dateOfCasting;
+    const nextTesting =
+      record.dateOfTesting ||
+      (record.dateOfCasting
+        ? addDaysToIsoDate(record.dateOfCasting, 28) || doc.metadata.dateOfTesting
+        : doc.metadata.dateOfTesting);
+
+    onChange({
+      ...doc,
+      metadata: {
+        ...doc.metadata,
+        customerName: record.customerName || doc.metadata.customerName,
+        customerAddress: customer?.address || doc.metadata.customerAddress,
+        siteName: record.siteName || customer?.siteName || doc.metadata.siteName,
+        reportNo: record.reportNo || doc.metadata.reportNo,
+        uidNo: record.uidNo || doc.metadata.uidNo,
+        dateOfReceipt: record.dateOfReceipt || doc.metadata.dateOfReceipt,
+        dateOfCasting: nextCasting,
+        dateOfTesting: nextTesting,
+        sampleDescription:
+          record.sampleDescription || doc.metadata.sampleDescription,
+      },
+    });
+  };
 
   const updateMeta = <K extends keyof MixDesignReportDocument["metadata"]>(
     key: K,
@@ -155,6 +240,93 @@ export function MixDesignForm({ doc, onChange, errors }: MixDesignFormProps) {
             <h3 className="text-sm font-semibold text-slate-900">
               Customer &amp; Report Details
             </h3>
+
+            {/* Local Database Customer-wise Lookup */}
+            <div className="rounded-lg border border-slate-200 bg-slate-50/80 p-3.5 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <p className="text-xs font-semibold text-slate-800">
+                    Load from Local Database (Customer-wise)
+                  </p>
+                  <p className="text-[11px] text-slate-500">
+                    {LOCAL_DB.customers.length} customers ·{" "}
+                    {LOCAL_DB.records.length} records from backup
+                  </p>
+                </div>
+                {(dbSearch || selectedCustomerId || selectedRecordId) && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setDbSearch("");
+                      setSelectedCustomerId("");
+                      setSelectedRecordId("");
+                    }}
+                    className="text-[11px] font-medium text-slate-600 hover:text-slate-900 underline"
+                  >
+                    Clear selection
+                  </button>
+                )}
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                <div>
+                  <label className="block text-[11px] font-medium text-slate-600 mb-1">
+                    Search Customer / Site / Report / UID
+                  </label>
+                  <input
+                    type="text"
+                    value={dbSearch}
+                    onChange={(e) => setDbSearch(e.target.value)}
+                    placeholder="Type to filter..."
+                    className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-[11px] font-medium text-slate-600 mb-1">
+                    Customer Name ({filteredCustomers.length})
+                  </label>
+                  <select
+                    value={selectedCustomerId}
+                    onChange={(e) => handleSelectCustomer(e.target.value)}
+                    className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
+                  >
+                    <option value="">Select a customer...</option>
+                    {filteredCustomers.map((c) => (
+                      <option key={c.id} value={c.id}>
+                        {c.name} ({c.recordCount})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-[11px] font-medium text-slate-600 mb-1">
+                    UID No. {selectedCustomerId ? `(${customerRecords.length})` : ""}
+                  </label>
+                  <select
+                    value={selectedRecordId}
+                    disabled={!selectedCustomerId}
+                    onChange={(e) => handleSelectRecord(e.target.value)}
+                    className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs disabled:bg-slate-100 disabled:text-slate-400 disabled:cursor-not-allowed"
+                  >
+                    <option value="">
+                      {selectedCustomerId
+                        ? customerRecords.length > 0
+                          ? "Select UID under this customer..."
+                          : "No UIDs found for this customer"
+                        : "Select a customer first..."}
+                    </option>
+                    {customerRecords.map((r) => (
+                      <option key={r.id} value={r.id}>
+                        {formatRecordOptionLabel(r)}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+            </div>
+
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
               <div>
                 <label className="block text-xs font-medium text-slate-700 mb-1">
