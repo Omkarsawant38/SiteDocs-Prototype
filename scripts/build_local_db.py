@@ -1,16 +1,29 @@
 import json
 import zipfile
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 ZIP_PATH = ROOT / "constrotrait_db_backup_2026-11-26T07-41-54-963Z.zip"
 OUT_PATH = ROOT / "src" / "data" / "localDb.json"
+IST = timezone(timedelta(hours=5, minutes=30))
 
 
 def iso_date_only(value: str | None) -> str:
     if not value or not isinstance(value, str):
         return ""
-    return value[:10] if len(value) >= 10 else ""
+    s = value.strip()
+    if not s:
+        return ""
+    if "T" in s:
+        try:
+            dt = datetime.fromisoformat(s.replace("Z", "+00:00"))
+            if dt.tzinfo is not None:
+                dt = dt.astimezone(IST)
+            return dt.strftime("%Y-%m-%d")
+        except ValueError:
+            pass
+    return s[:10] if len(s) >= 10 else ""
 
 
 def main() -> None:
@@ -37,12 +50,33 @@ def main() -> None:
         first_t = tlist[0] if tlist else {}
         adv = first_t.get("additional_details_values") or {}
 
-        report_no = (
-            first_t.get("qc_number")
-            or first_t.get("ulr_number")
-            or adv.get("sample_code_no")
-            or ""
-        )
+        report_no = ""
+        date_receiving = ""
+        date_casting = ""
+        date_testing = ""
+        sample_desc = ""
+        grade = ""
+
+        for t in tlist:
+            t_adv = t.get("additional_details_values") or {}
+            if not report_no:
+                report_no = (
+                    t.get("qc_number")
+                    or t.get("ulr_number")
+                    or (t_adv.get("sample_code_no") if isinstance(t_adv, dict) else "")
+                    or ""
+                )
+            if not date_receiving:
+                date_receiving = iso_date_only(t.get("date_of_receiving"))
+            if not date_casting:
+                date_casting = iso_date_only(t.get("date_of_casting"))
+            if not date_testing:
+                date_testing = iso_date_only(t.get("date_of_testing"))
+            if not sample_desc:
+                sample_desc = (t.get("material_description") or "").strip()
+            if not grade:
+                grade = (t.get("grade") or "").strip()
+
         if "," in report_no:
             report_no = report_no.split(",")[0].strip()
 
@@ -58,12 +92,12 @@ def main() -> None:
                 "customerName": customer_name,
                 "siteName": site_name,
                 "uidNo": uid_no,
-                "reportNo": report_no,
-                "dateOfReceipt": iso_date_only(first_t.get("date_of_receiving") or j.get("inward_on")),
-                "dateOfCasting": iso_date_only(first_t.get("date_of_casting")),
-                "dateOfTesting": iso_date_only(first_t.get("date_of_testing")),
-                "sampleDescription": (first_t.get("material_description") or "").strip(),
-                "grade": (first_t.get("grade") or "").strip(),
+                "reportNo": report_no.strip(),
+                "dateOfReceipt": date_receiving or iso_date_only(j.get("inward_on")),
+                "dateOfCasting": date_casting,
+                "dateOfTesting": date_testing,
+                "sampleDescription": sample_desc,
+                "grade": grade,
             }
         )
 

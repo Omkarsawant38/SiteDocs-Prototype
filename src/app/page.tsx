@@ -1,9 +1,9 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState, type ChangeEvent } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { LabSettingsModal } from "@/components/LabSettingsModal";
 import { LivePreviewPanel } from "@/components/LivePreviewPanel";
-import { MixDesignForm } from "@/components/MixDesignForm";
+import { MixDesignForm, type SectionId } from "@/components/MixDesignForm";
 import { ReportPrintView } from "@/components/ReportPrintView";
 import {
   DEFAULT_LAB_SETTINGS,
@@ -11,10 +11,8 @@ import {
 } from "@/lib/mixDesign/defaults";
 import { calculateMixDesign, roundForReport } from "@/lib/mixDesign/m30";
 import {
-  exportReportJson,
   loadLabSettings,
   loadReportDraft,
-  parseImportedReportJson,
   saveLabSettings,
   saveReportDraft,
 } from "@/lib/mixDesign/storage";
@@ -29,8 +27,8 @@ export default function HomePage() {
   const [hydrated, setHydrated] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [viewMode, setViewMode] = useState<"editor" | "report">("editor");
-  const [importError, setImportError] = useState<string | null>(null);
-  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const [activeSection, setActiveSection] = useState<SectionId>("customer");
+  const [resetCounter, setResetCounter] = useState(0);
 
   useEffect(() => {
     const id = window.requestAnimationFrame(() => {
@@ -60,38 +58,6 @@ export default function HomePage() {
   const rounded = useMemo(() => roundForReport(calculated), [calculated]);
   const errors = useMemo(() => validateReport(doc), [doc]);
   const hasErrors = Object.keys(errors).length > 0;
-
-  const handleExportJson = () => {
-    const json = exportReportJson(doc);
-    const blob = new Blob([json], { type: "application/json" });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    const safeReport = doc.metadata.reportNo
-      .replace(/[^a-z0-9_-]+/gi, "_")
-      .replace(/^_+|_+$/g, "");
-    a.download = `mix-design-${safeReport || "report"}.json`;
-    a.click();
-    URL.revokeObjectURL(url);
-  };
-
-  const handleImportJson = (e: ChangeEvent<HTMLInputElement>) => {
-    setImportError(null);
-    const file = e.target.files?.[0];
-    if (!file) return;
-    const reader = new FileReader();
-    reader.onload = () => {
-      if (typeof reader.result !== "string") return;
-      const parsed = parseImportedReportJson(reader.result);
-      if (!parsed.ok) {
-        setImportError(parsed.error);
-        return;
-      }
-      setDoc(parsed.data);
-    };
-    reader.readAsText(file);
-    e.target.value = "";
-  };
 
   const handlePrintPdf = () => {
     if (hasErrors) return;
@@ -141,34 +107,35 @@ export default function HomePage() {
               <button
                 type="button"
                 onClick={() => {
-                  setDoc(SAMPLE_REPORT_DOCUMENT);
-                  setImportError(null);
+                  if (activeSection === "customer") {
+                    setDoc((prev) => ({
+                      ...prev,
+                      metadata: {
+                        customerName: "",
+                        customerAddress: "",
+                        siteName: "",
+                        reportNo: "",
+                        uidNo: "",
+                        dateOfReceipt: "",
+                        dateOfCasting: "",
+                        dateOfTesting: "",
+                        reportDate: "",
+                        sampleDescription: "",
+                      },
+                    }));
+                    setResetCounter((c) => c + 1);
+                  } else if (activeSection === "mix") {
+                    setDoc((prev) => ({
+                      ...prev,
+                      inputs: { ...SAMPLE_REPORT_DOCUMENT.inputs },
+                      constants: { ...SAMPLE_REPORT_DOCUMENT.constants },
+                    }));
+                  }
                 }}
                 className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
               >
                 Reset Sample
               </button>
-              <button
-                type="button"
-                onClick={handleExportJson}
-                className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
-              >
-                Export JSON
-              </button>
-              <button
-                type="button"
-                onClick={() => fileInputRef.current?.click()}
-                className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
-              >
-                Import JSON
-              </button>
-              <input
-                ref={fileInputRef}
-                type="file"
-                accept="application/json,.json"
-                onChange={handleImportJson}
-                className="hidden"
-              />
               <button
                 type="button"
                 onClick={() => setSettingsOpen(true)}
@@ -180,18 +147,17 @@ export default function HomePage() {
           </div>
         </header>
 
-        {importError && (
-          <div className="max-w-7xl mx-auto px-4 sm:px-6 pt-3">
-            <div className="rounded-lg bg-red-50 border border-red-200 px-3 py-2 text-xs text-red-700">
-              {importError}
-            </div>
-          </div>
-        )}
-
         {viewMode === "editor" ? (
           <main className="max-w-7xl mx-auto px-4 sm:px-6 py-6 grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
             <div className="lg:col-span-8">
-              <MixDesignForm doc={doc} onChange={setDoc} errors={errors} />
+              <MixDesignForm
+                doc={doc}
+                onChange={setDoc}
+                errors={errors}
+                resetSignal={resetCounter}
+                activeSection={activeSection}
+                onSectionChange={setActiveSection}
+              />
             </div>
             <div className="lg:col-span-4">
               <LivePreviewPanel

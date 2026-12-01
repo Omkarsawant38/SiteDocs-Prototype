@@ -1,6 +1,7 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { ChevronDown } from "lucide-react";
+import { useEffect, useMemo, useState } from "react";
 import {
   filterRecords,
   formatRecordOptionLabel,
@@ -18,18 +19,21 @@ import type {
 } from "@/lib/mixDesign/types";
 import type { ValidationErrors } from "@/lib/mixDesign/validation";
 
-interface MixDesignFormProps {
-  doc: MixDesignReportDocument;
-  onChange: (next: MixDesignReportDocument) => void;
-  errors: ValidationErrors;
-}
-
-type SectionId =
+export type SectionId =
   | "customer"
   | "mix"
   | "materials"
   | "tests"
   | "gradation";
+
+interface MixDesignFormProps {
+  doc: MixDesignReportDocument;
+  onChange: (next: MixDesignReportDocument) => void;
+  errors: ValidationErrors;
+  resetSignal?: number;
+  activeSection?: SectionId;
+  onSectionChange?: (section: SectionId) => void;
+}
 
 const SECTIONS: { id: SectionId; label: string }[] = [
   { id: "customer", label: "1. Customer & Report" },
@@ -39,12 +43,31 @@ const SECTIONS: { id: SectionId; label: string }[] = [
   { id: "gradation", label: "5. Gradation" },
 ];
 
-export function MixDesignForm({ doc, onChange, errors }: MixDesignFormProps) {
-  const [activeSection, setActiveSection] = useState<SectionId>("customer");
+export function MixDesignForm({
+  doc,
+  onChange,
+  errors,
+  resetSignal = 0,
+  activeSection: controlledSection,
+  onSectionChange,
+}: MixDesignFormProps) {
+  const [internalSection, setInternalSection] = useState<SectionId>("customer");
+  const activeSection = controlledSection ?? internalSection;
+  const setActiveSection = (section: SectionId) => {
+    setInternalSection(section);
+    onSectionChange?.(section);
+  };
   const [showAdvanced, setShowAdvanced] = useState(false);
   const [dbSearch, setDbSearch] = useState("");
   const [selectedCustomerId, setSelectedCustomerId] = useState("");
   const [selectedRecordId, setSelectedRecordId] = useState("");
+
+  useEffect(() => {
+    if (resetSignal === 0) return;
+    setDbSearch("");
+    setSelectedCustomerId("");
+    setSelectedRecordId("");
+  }, [resetSignal]);
 
   const filteredCustomers = useMemo(() => {
     const q = dbSearch.trim().toLowerCase();
@@ -83,8 +106,14 @@ export function MixDesignForm({ doc, onChange, errors }: MixDesignFormProps) {
       metadata: {
         ...doc.metadata,
         customerName: customer.name,
-        customerAddress: customer.address || doc.metadata.customerAddress,
-        siteName: customer.siteName || doc.metadata.siteName,
+        customerAddress: customer.address || "",
+        siteName: customer.siteName || "",
+        reportNo: "",
+        uidNo: "",
+        dateOfReceipt: "",
+        dateOfCasting: "",
+        dateOfTesting: "",
+        sampleDescription: "",
       },
     });
   };
@@ -98,27 +127,26 @@ export function MixDesignForm({ doc, onChange, errors }: MixDesignFormProps) {
       setSelectedCustomerId(record.clientId);
     }
     const customer = LOCAL_DB.customers.find((c) => c.id === record.clientId);
-    const nextCasting = record.dateOfCasting || doc.metadata.dateOfCasting;
+    const nextCasting = record.dateOfCasting || "";
     const nextTesting =
       record.dateOfTesting ||
       (record.dateOfCasting
-        ? addDaysToIsoDate(record.dateOfCasting, 28) || doc.metadata.dateOfTesting
-        : doc.metadata.dateOfTesting);
+        ? addDaysToIsoDate(record.dateOfCasting, 28) || ""
+        : "");
 
     onChange({
       ...doc,
       metadata: {
         ...doc.metadata,
-        customerName: record.customerName || doc.metadata.customerName,
-        customerAddress: customer?.address || doc.metadata.customerAddress,
-        siteName: record.siteName || customer?.siteName || doc.metadata.siteName,
-        reportNo: record.reportNo || doc.metadata.reportNo,
-        uidNo: record.uidNo || doc.metadata.uidNo,
-        dateOfReceipt: record.dateOfReceipt || doc.metadata.dateOfReceipt,
+        customerName: record.customerName || customer?.name || "",
+        customerAddress: customer?.address || "",
+        siteName: record.siteName || customer?.siteName || "",
+        reportNo: record.reportNo || "",
+        uidNo: record.uidNo || "",
+        dateOfReceipt: record.dateOfReceipt || "",
         dateOfCasting: nextCasting,
         dateOfTesting: nextTesting,
-        sampleDescription:
-          record.sampleDescription || doc.metadata.sampleDescription,
+        sampleDescription: record.sampleDescription || "",
       },
     });
   };
@@ -286,43 +314,53 @@ export function MixDesignForm({ doc, onChange, errors }: MixDesignFormProps) {
                   <label className="block text-[11px] font-medium text-slate-600 mb-1">
                     Customer Name ({filteredCustomers.length})
                   </label>
-                  <select
-                    value={selectedCustomerId}
-                    onChange={(e) => handleSelectCustomer(e.target.value)}
-                    className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
-                  >
-                    <option value="">Select a customer...</option>
-                    {filteredCustomers.map((c) => (
-                      <option key={c.id} value={c.id}>
-                        {c.name} ({c.recordCount})
-                      </option>
-                    ))}
-                  </select>
+                  <div className="relative">
+                    <select
+                      value={selectedCustomerId}
+                      onChange={(e) => handleSelectCustomer(e.target.value)}
+                      className="w-full appearance-none rounded-lg border border-slate-300 bg-white pl-2.5 pr-8 py-1.5 text-xs text-slate-900 focus:border-slate-500 focus:outline-none"
+                    >
+                      <option value="">Select a customer...</option>
+                      {filteredCustomers.map((c) => (
+                        <option key={c.id} value={c.id}>
+                          {c.name} ({c.recordCount})
+                        </option>
+                      ))}
+                    </select>
+                    <ChevronDown className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-slate-500" />
+                  </div>
                 </div>
 
                 <div>
                   <label className="block text-[11px] font-medium text-slate-600 mb-1">
                     UID No. {selectedCustomerId ? `(${customerRecords.length})` : ""}
                   </label>
-                  <select
-                    value={selectedRecordId}
-                    disabled={!selectedCustomerId}
-                    onChange={(e) => handleSelectRecord(e.target.value)}
-                    className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs disabled:bg-slate-100 disabled:text-slate-400 disabled:cursor-not-allowed"
-                  >
-                    <option value="">
-                      {selectedCustomerId
-                        ? customerRecords.length > 0
-                          ? "Select UID under this customer..."
-                          : "No UIDs found for this customer"
-                        : "Select a customer first..."}
-                    </option>
-                    {customerRecords.map((r) => (
-                      <option key={r.id} value={r.id}>
-                        {formatRecordOptionLabel(r)}
+                  <div className="relative">
+                    <select
+                      value={selectedRecordId}
+                      disabled={!selectedCustomerId}
+                      onChange={(e) => handleSelectRecord(e.target.value)}
+                      className="w-full appearance-none rounded-lg border border-slate-300 bg-white pl-2.5 pr-8 py-1.5 text-xs text-slate-900 focus:border-slate-500 focus:outline-none disabled:bg-slate-100 disabled:text-slate-400 disabled:cursor-not-allowed"
+                    >
+                      <option value="">
+                        {selectedCustomerId
+                          ? customerRecords.length > 0
+                            ? "Select UID under this customer..."
+                            : "No UIDs found for this customer"
+                          : "Select a customer first..."}
                       </option>
-                    ))}
-                  </select>
+                      {customerRecords.map((r) => (
+                        <option key={r.id} value={r.id}>
+                          {formatRecordOptionLabel(r)}
+                        </option>
+                      ))}
+                    </select>
+                    <ChevronDown
+                      className={`pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 ${
+                        selectedCustomerId ? "text-slate-500" : "text-slate-400"
+                      }`}
+                    />
+                  </div>
                 </div>
               </div>
             </div>
